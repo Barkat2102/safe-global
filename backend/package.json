@@ -1,0 +1,31 @@
+{
+  "name": "safeglobal-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Safe Global API (Express, EIP-191 auth, MongoDB + JSON fallback)",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "nodemon --watch src src/server.js",
+    "test": "node tests/engine.test.js && node tests/payout-automation.test.js",
+    "test:mongo": "node tests/mongo-persistence.test.js",
+    "seed": "node scripts/seed-demo.js",
+    "deploy:vault": "node scripts/deploy-vault.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "ethers": "^6.13.4",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.1",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.8.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.7"
+  }
+}

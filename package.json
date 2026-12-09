@@ -1,0 +1,12 @@
+{
+  "name": "safe-global",
+  "private": true,
+  "scripts": {
+    "install:all": "npm --prefix backend install && npm --prefix client install",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:client": "npm --prefix client run dev",
+    "seed": "npm --prefix backend run seed",
+    "test": "npm --prefix backend test",
+    "build": "npm --prefix client run build"
+  }
+}
