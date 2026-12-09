@@ -20,7 +20,7 @@ export const config = {
   dataFile: process.env.DATA_FILE || path.resolve(here, '../../data/safeglobal_db.json'),
   adminEmail: (process.env.ADMIN_EMAIL || 'admin@safeglobal.io').trim().toLowerCase(),
   adminPassword: process.env.ADMIN_PASSWORD || 'admin12345',
-  devLogin: !isProd && flag('ALLOW_DEV_LOGIN', true),
+  devLogin: false, // dev (wallet-less) sign-in has been removed
   depositMode: (process.env.DEPOSIT_MODE || 'manual').toLowerCase() === 'onchain' ? 'onchain' : 'manual',
   onchainPaymentsEnabled: process.env.ONCHAIN_PAYMENTS_ENABLED === 'true',
   chainId: Number(process.env.BSC_CHAIN_ID || 56),

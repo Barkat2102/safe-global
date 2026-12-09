@@ -7,6 +7,7 @@ import { useTab, useAsync } from '../lib/hooks.js';
 import { adminApi } from '../lib/api.js';
 import { ADMIN_LOGIN } from '../lib/adminPath.js';
 import { Spinner } from '../components/ui.jsx';
+import NotificationBell from './NotificationBell.jsx';
 
 const Overview = lazy(() => import('./Overview.jsx'));
 const Members = lazy(() => import('./Members.jsx'));
@@ -47,7 +48,7 @@ export default function AdminApp() {
             <button type="button" className="icon-btn a-menu-btn" onClick={() => setMenuOpen(true)} aria-label="Open menu"><Menu size={21} /></button>
             <div><h1>{label}</h1><p>Safe Global operations console</p></div>
           </div>
-          <span className="live"><i />Live</span>
+          <div className="row" style={{ gap: 14 }}><span className="live"><i />Live</span><NotificationBell setTab={setTab} /></div>
         </div>
         <div className="a-body"><Suspense fallback={<Spinner />}><AnimatePresence mode="wait"><motion.div key={tab} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}><View setTab={setTab} /></motion.div></AnimatePresence></Suspense></div>
       </div>

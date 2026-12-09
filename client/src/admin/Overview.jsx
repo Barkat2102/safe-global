@@ -107,7 +107,6 @@ export default function Overview({ setTab }) {
   const { totals: t, income, series, byPkg, recentUsers } = data; const incMax = Math.max(1, ...Object.values(income));
   return (
     <div className="col gap-l">
-      {(t.pendingDeposits > 0 || t.pendingWithdrawals > 0) && <div className="note row between wrap"><span>Action needed: <b>{t.pendingDeposits}</b> deposit(s) and <b>{t.pendingWithdrawals}</b> withdrawal(s) awaiting review.</span><span className="row"><Button size="sm" variant="ghost" onClick={() => setTab('deposits')}>Deposits</Button><Button size="sm" variant="ghost" onClick={() => setTab('withdrawals')}>Withdrawals</Button></span></div>}
 
       <Section title="Platform overview">
         <Go to="members" setTab={setTab} label="Open Members"><Stat label="Members" icon={Users}><CountUp value={t.members} decimals={0} /></Stat></Go>

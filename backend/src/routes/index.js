@@ -4,6 +4,7 @@ import * as auth from '../controllers/auth.controller.js';
 import * as m from '../controllers/member.controller.js';
 import * as a from '../controllers/admin.controller.js';
 import * as wdc from '../controllers/withdraw.controller.js';
+import * as notif from '../controllers/notifications.controller.js';
 import { sseHandler } from '../services/events.js';
 import { requireAuth, requireAdmin, blockImpersonatedWrites } from '../middleware/auth.js';
 import { authLimiter, adminLoginLimiter, writeLimiter } from '../middleware/security.js';
@@ -22,7 +23,6 @@ r.get('/auth/status', auth.getAuthStatus);
 r.get('/auth/sponsor/:code', authLimiter, auth.getSponsor);
 r.get('/auth/nonce', authLimiter, auth.getNonce);
 r.post('/auth/verify', authLimiter, auth.verify);
-r.post('/auth/dev-login', authLimiter, auth.devLogin);
 r.post('/auth/admin-login', adminLoginLimiter, auth.adminLogin);
 
 // member panel
@@ -47,6 +47,7 @@ r.post('/me/withdraw/:id/confirm', ...w, wdc.confirm);
 const ad = Router();
 ad.use(requireAuth, requireAdmin);
 ad.get('/overview', a.overview);
+ad.get('/notifications', notif.list);
 ad.get('/users', a.users);
 ad.get('/users/:code', a.userDetail);
 ad.post('/users/:code/block', a.toggleBlock);

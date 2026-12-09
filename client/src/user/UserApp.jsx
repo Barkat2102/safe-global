@@ -41,7 +41,7 @@ export default function UserApp() {
           </div>
           <nav className="u-nav">{TABS.map(([k, l, I]) => (
             <button key={k} className={tab === k ? 'on' : ''} onClick={() => pickTab(k)}>{tab === k && <motion.i layoutId="u-nav-bg" className="navbg" transition={{ type: 'spring', stiffness: 380, damping: 32 }} />}<I size={19} /><span>{l}</span></button>))}</nav>
-          <div className="u-me"><div className="row"><div className="avatar">{String(user.fullName || 'M').slice(0, 1).toUpperCase()}</div><div className="grow"><div className="trunc" style={{ fontWeight: 700 }}>{user.fullName}</div><div className="tiny muted mono">{user.referralCode}</div></div></div>
+          <div className="u-me"><div className="row"><div className="avatar">{String(user.walletAddress || '0x').slice(2, 4).toUpperCase()}</div><div className="grow"><div className="trunc mono" style={{ fontWeight: 700 }} title={user.walletAddress}>{shortAddr(user.walletAddress)}</div><div className="tiny muted mono">{user.referralCode}</div></div></div>
             <button className="btn btn-ghost btn-sm" onClick={() => { signOut(); nav('/'); }}><LogOut size={15} /> Sign out</button></div>
         </aside>
         <main className="u-main">
