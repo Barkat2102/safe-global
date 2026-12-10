@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CheckCircle2, Download, ExternalLink, Loader2, ShieldCheck, X } from 'lucide-react';
 import { getWallets, onWalletsChanged } from '../lib/wallet.js';
+import { WALLET_ICONS } from '../lib/walletIcons.js';
 
 const isMobile = () => typeof navigator !== 'undefined' && /android|iphone|ipad|ipod/i.test(navigator.userAgent);
 
@@ -33,9 +34,10 @@ button.wm-row:disabled{opacity:.6;cursor:wait}
 `;
 
 function Icon({ w }) {
+  const src = WALLET_ICONS[w.id] || w.icon; // original logo (works even when the wallet is not installed)
   return (
-    <span className="wm-ic" style={{ background: w.icon ? 'transparent' : w.color }}>
-      {w.icon ? <img src={w.icon} alt="" /> : w.name.charAt(0)}
+    <span className="wm-ic" style={{ background: src ? 'transparent' : w.color }}>
+      {src ? <img src={src} alt="" /> : w.name.charAt(0)}
     </span>
   );
 }

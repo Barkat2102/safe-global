@@ -44,30 +44,11 @@ export const WALLET_CATALOG = [
     match: (p) => p.isBinance,
   },
   {
-    id: 'okx', name: 'OKX Wallet', color: '#111111',
-    rdns: ['com.okex.wallet'],
-    install: 'https://www.okx.com/download',
-    global: () => window.okxwallet,
-    match: (p) => p.isOkxWallet || p.isOKExWallet,
-  },
-  {
     id: 'coinbase', name: 'Coinbase Wallet', color: '#1652f0',
     rdns: ['com.coinbase.wallet'],
     install: 'https://www.coinbase.com/wallet/downloads',
     deeplink: () => `https://go.cb-w.com/dapp?cb_url=${encodeURIComponent(origin())}`,
     match: (p) => p.isCoinbaseWallet,
-  },
-  {
-    id: 'tokenpocket', name: 'TokenPocket', color: '#2980fe',
-    rdns: ['pro.tokenpocket'],
-    install: 'https://www.tokenpocket.pro/en/download/app',
-    match: (p) => p.isTokenPocket,
-  },
-  {
-    id: 'rabby', name: 'Rabby Wallet', color: '#8697ff',
-    rdns: ['io.rabby'],
-    install: 'https://rabby.io/',
-    match: (p) => p.isRabby,
   },
 ];
 
@@ -100,7 +81,7 @@ function legacyProviders() {
   const list = [];
   const eth = window.ethereum;
   if (eth) (Array.isArray(eth.providers) && eth.providers.length ? eth.providers : [eth]).forEach((p) => list.push(p));
-  ['safepalProvider', 'trustwallet', 'okxwallet'].forEach((k) => { if (window[k]) list.push(window[k]); });
+  ['safepalProvider', 'trustwallet'].forEach((k) => { if (window[k]) list.push(window[k]); });
   return [...new Set(list)];
 }
 
