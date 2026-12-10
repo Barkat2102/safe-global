@@ -199,3 +199,13 @@
   .sec-grid .stat-v, .t-admin .stat-v { font-size: 17px; }
   .sec-grid .stat, .kpi .stat { padding: 11px 10px; min-height: 96px; }
 }
+/* ---- delete-confirm dialog (Package manager) ---- */
+.t-admin .confirm-modal { border-radius: 18px; border-color: var(--border-strong); overflow: hidden; box-shadow: 0 30px 90px rgba(0,0,0,.65), 0 0 0 1px rgba(244,63,94,.08); }
+.t-admin .confirm-b { padding: 28px 26px 8px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; }
+.t-admin .confirm-ic { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; color: var(--danger); background: var(--danger-bg); border: 1px solid var(--danger-bd); box-shadow: 0 0 0 6px rgba(244,63,94,.06); margin-bottom: 4px; }
+.t-admin .confirm-t { font-family: var(--font-head); font-size: 18px; font-weight: 700; margin: 0; color: var(--text); }
+.t-admin .confirm-name { padding: 5px 14px; border-radius: 99px; background: var(--hover); border: 1px solid var(--border-strong); font-weight: 600; font-size: 13.5px; color: var(--text); }
+.t-admin .confirm-p { margin: 2px 0 0; font-size: 13.5px; line-height: 1.55; color: var(--muted); }
+.t-admin .confirm-note { margin-top: 4px; width: 100%; padding: 10px 12px; border-radius: 10px; background: var(--warn-bg); border: 1px solid var(--warn-bd); color: var(--warn); font-size: 12.5px; font-weight: 500; }
+.t-admin .confirm-f { border-top: none; padding: 18px 26px 24px; justify-content: center; gap: 10px; }
+.t-admin .confirm-f .btn { flex: 1; justify-content: center; }

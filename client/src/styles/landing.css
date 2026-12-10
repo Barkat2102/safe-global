@@ -521,20 +521,30 @@
 
 /* ---------- Section 01: Packages ---------- */
 .lp-pkg-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* max 3 cards per row, every card keeps its original size (291px), extra cards wrap to the next row */
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 18px;
+  max-width: 909px; /* 3 x 291px + 2 gaps -> a 4th card can never fit on the same row */
+  margin-inline: auto;
+}
+
+.lp-pkg-grid > * {
+  flex: 0 0 291px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 @media (max-width: 1120px) {
-  .lp-pkg-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .lp-pkg-grid > * {
+    flex: 0 0 calc((100% - 18px) / 2);
   }
 }
 
 @media (max-width: 620px) {
-  .lp-pkg-grid {
-    grid-template-columns: 1fr;
+  .lp-pkg-grid > * {
+    flex: 0 0 100%;
   }
 }
 
@@ -1156,6 +1166,7 @@
     transparent 360deg
   );
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   animation: magic-beam-spin var(--beam-dur, 6s) linear infinite;

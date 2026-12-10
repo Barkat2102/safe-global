@@ -185,11 +185,15 @@ export const packageBuyers = asyncHandler(async (req, res) => {
     buyers,
   });
 });
-export const getSettings = asyncHandler(async (_req, res) => res.json({ success: true, settings: store.settings() }));
+export const getSettings = asyncHandler(async (_req, res) => { res.set('Cache-Control', 'no-store'); res.json({ success: true, settings: store.settings() }); });
 export const putSection = asyncHandler(async (req, res) => {
   const section = req.params.section; const before = JSON.stringify(store.settings()[section]);
   const clean = sanitize(section, req.body?.value);
+  const backup = store.settings()[section];
   store.setSection(section, clean);
+  // Reply "saved" only after the data is really stored in the database; otherwise undo and show the real error.
+  try { await store.saveSettingsNow(); }
+  catch (e) { store.setSection(section, backup); throw new HttpError(500, `Not saved - ${e.message}`); }
   store.audit({ action: 'SETTINGS_UPDATED', admin: adminName(req), section, changed: before !== JSON.stringify(clean) });
   res.json({ success: true, section, value: clean });
 });
