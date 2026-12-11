@@ -1,4 +1,3 @@
-
 import { ethers } from 'ethers';
 import { config } from '../config/env.js';
 import { HttpError, isTxHash } from '../utils/helpers.js';
@@ -39,6 +38,53 @@ export async function verifySfpPayment(txHash, fromWallet, expectedAmount) {
   }
   if (matches.length !== 1) throw new HttpError(400, matches.length ? 'Transaction contains multiple matching payment transfers. Use a transaction with one exact package payment.' : 'No exact SFP package payment was found. Check token, sender, receiver and amount.');
   return { amount: Number(matches[0].amount), chainId: Number(config.chainId), txHash: txHash.toLowerCase(), tokenAddress: config.tokenAddress.toLowerCase(), from: sender, to: receiver, blockNumber: receipt.blockNumber, logIndex: matches[0].logIndex, confirmations };
+}
+
+const EXPLORERS = { 56: 'https://bscscan.com', 97: 'https://testnet.bscscan.com' };
+export const explorerBase = () => EXPLORERS[Number(config.chainId)] || null;
+export const _setProviderForTests = (p) => { provider = p; };
+
+/**
+ * Admin re-check of a package payment straight from the BSC node (same data BscScan shows).
+ * Never throws for business problems: it returns { state, message, ... } where state is
+ * verified | pending | failed | mismatch | error.
+ */
+export async function inspectSfpPayment({ txHash, from, expectedAmount, token, receiver }) {
+  const out = (state, message, extra = {}) => ({ state, message, ...extra });
+  const addr = /^0x[a-f0-9]{40}$/;
+  token = String(token || config.tokenAddress || '').toLowerCase();
+  receiver = String(receiver || config.receiver || '').toLowerCase();
+  const sender = String(from || '').toLowerCase();
+  if (!isTxHash(txHash)) return out('error', 'The stored transaction hash is not valid.');
+  if (!addr.test(token) || !addr.test(receiver)) return out('error', 'SFP token / receiver address is not configured (SFP_TOKEN_ADDRESS, DEPOSIT_RECEIVER_ADDRESS in backend/.env).');
+  let receipt; let latest;
+  try { receipt = await prov().getTransactionReceipt(txHash); latest = await prov().getBlockNumber(); }
+  catch (e) { return out('error', `Could not reach the BSC node: ${e.shortMessage || e.message}`); }
+  if (!receipt) return out('pending', 'Transaction not found / not mined yet on BSC.');
+  if (receipt.status !== 1) return out('failed', 'Transaction FAILED on-chain - no tokens were moved.', { blockNumber: receipt.blockNumber });
+  const confirmations = latest - receipt.blockNumber + 1;
+  let minedAt = null;
+  try { const b = await prov().getBlock(receipt.blockNumber); minedAt = b?.timestamp ? b.timestamp * 1000 : null; } catch { /* optional */ }
+  const transfers = [];
+  for (const log of receipt.logs) {
+    if (log.address.toLowerCase() !== token) continue;
+    let ev; try { ev = iface.parseLog(log); } catch { continue; }
+    if (ev?.name !== 'Transfer') continue;
+    transfers.push({ from: String(ev.args.from).toLowerCase(), to: String(ev.args.to).toLowerCase(), raw: ev.args.value });
+  }
+  const expected = ethers.parseUnits(Number(expectedAmount).toFixed(4), config.tokenDecimals);
+  const shown = transfers.filter((t) => t.to === receiver || t.from === sender).slice(0, 5)
+    .map((t) => ({ from: t.from, to: t.to, amount: Number(ethers.formatUnits(t.raw, config.tokenDecimals)) }));
+  const base = { blockNumber: receipt.blockNumber, confirmations, minedAt, transfers: shown };
+  const exact = transfers.filter((t) => t.from === sender && t.to === receiver && t.raw === expected);
+  if (!exact.length) {
+    const toReceiver = transfers.filter((t) => t.to === receiver);
+    if (!toReceiver.length) return out('mismatch', 'This transaction has no SFP transfer to the platform address.', base);
+    const t = toReceiver[0];
+    return out('mismatch', `A transfer to the platform address exists, but it does not match: expected ${expectedAmount} SFP from the member wallet, found ${Number(ethers.formatUnits(t.raw, config.tokenDecimals))} SFP from ${t.from.slice(0, 6)}...${t.from.slice(-4)}.`, base);
+  }
+  if (confirmations < config.minConfirmations) return out('pending', `Payment found, waiting for confirmations (${confirmations}/${config.minConfirmations}).`, base);
+  return out('verified', `Confirmed on BSC: ${expectedAmount} SFP sent from the member wallet to the platform address (block ${receipt.blockNumber}, ${confirmations} confirmations).`, base);
 }
 
 // Existing wallet-deposit verification remains available for the Wallet tab.

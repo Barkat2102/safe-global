@@ -8,6 +8,8 @@ import { adminApi } from '../lib/api.js';
 import { ADMIN_LOGIN } from '../lib/adminPath.js';
 import { Spinner } from '../components/ui.jsx';
 import NotificationBell from './NotificationBell.jsx';
+import AdminBackdrop from './AdminBackdrop.jsx';
+import { SafeGlobalMark } from '../components/SafeGlobalLogo.jsx';
 
 const Overview = lazy(() => import('./Overview.jsx'));
 const Members = lazy(() => import('./Members.jsx'));
@@ -34,10 +36,11 @@ export default function AdminApp() {
   let last = '';
   return (
     <div className="a-shell">
+      <AdminBackdrop />
       {menuOpen && <div className="a-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
       <aside className={`a-side ${menuOpen ? 'open' : ''}`}>
         <div className="row between" style={{ alignItems: 'flex-start' }}>
-          <div className="a-brand"><i>S</i><div>Safe Global<small>Operations</small></div></div>
+          <div className="a-brand"><SafeGlobalMark size={36} /><div>Safe Global<small>Operations</small></div></div>
           <button type="button" className="icon-btn a-close-btn" onClick={() => setMenuOpen(false)} aria-label="Close menu"><X size={20} /></button>
         </div>
         <nav className="a-nav">{TABS.map(([k, l, I, , g]) => { const head = g !== last; last = g; return (<span key={k} style={{ display: 'contents' }}>{head && <div className="a-group">{g}</div>}<button className={tab === k ? 'on' : ''} onClick={() => pickTab(k)}><I size={17} />{l}{counts[k] > 0 && <span className="cnt">{counts[k]}</span>}</button></span>); })}</nav>

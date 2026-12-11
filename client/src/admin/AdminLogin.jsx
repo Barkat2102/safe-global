@@ -1,35 +1,60 @@
-import { useState } from 'react';
+import { Suspense, lazy, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { Eye, EyeOff, ShieldCheck } from 'lucide-react';
-import { Button, Field } from '../components/ui.jsx';
-import LottieIcon from '../components/LottieIcon.jsx';
+import { AnimatePresence, motion } from 'framer-motion';
+import { ArrowDownToLine, ArrowUpFromLine, BookOpen, CalendarClock, LayoutGrid, LogOut, Menu, Package, Server, Settings2, Users, X } from 'lucide-react';
 import { useAdmin } from '../context/Session.jsx';
-import { useToast } from '../context/Toast.jsx';
-import { ADMIN_BASE } from '../lib/adminPath.js';
+import { useTab, useAsync } from '../lib/hooks.js';
+import { adminApi } from '../lib/api.js';
+import { ADMIN_LOGIN } from '../lib/adminPath.js';
+import { Spinner } from '../components/ui.jsx';
+import NotificationBell from './NotificationBell.jsx';
+import AdminBackdrop from './AdminBackdrop.jsx';
+import { SafeGlobalMark } from '../components/SafeGlobalLogo.jsx';
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-export default function AdminLogin() {
-  const { admin, login } = useAdmin(); const toast = useToast(); const nav = useNavigate();
-  const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [show, setShow] = useState(false); const [busy, setBusy] = useState(false); const [done, setDone] = useState(false);
-  if (admin && !done) return <Navigate to={ADMIN_BASE} replace />;
-  const submit = async (e) => {
-    e.preventDefault();
-    if (!EMAIL.test(email.trim())) return toast.error('Validation error', 'Enter a valid admin email address.');
-    if (pw.length < 6) return toast.error('Validation error', 'Password must be at least 6 characters.');
-    setBusy(true);
-    try { await login(email.trim(), pw); setDone(true); setTimeout(() => nav(ADMIN_BASE, { replace: true }), 900); }
-    catch (err) { toast.error('Sign-in failed', err.message); setBusy(false); }
-  };
+const Overview = lazy(() => import('./Overview.jsx'));
+const Members = lazy(() => import('./Members.jsx'));
+const PackagesTab = lazy(() => import('./PackagesTab.jsx'));
+const Plans = lazy(() => import('./Plans.jsx'));
+const Money = lazy(() => import('./Money.jsx'));
+const Ops = lazy(() => import('./Ops.jsx'));
+
+const TABS = [
+  ['overview', 'Overview', LayoutGrid, Overview, 'Monitor'], ['members', 'Members', Users, Members, 'Monitor'],
+  ['packages', 'Packages', Package, PackagesTab, 'Configure'], ['plans', 'Plans & Rates', Settings2, Plans, 'Configure'],
+  ['deposits', 'Deposits', ArrowDownToLine, (p) => <Money {...p} view="deposits" />, 'Money'], ['withdrawals', 'Withdrawals', ArrowUpFromLine, (p) => <Money {...p} view="withdrawals" />, 'Money'], ['ledger', 'Ledger', BookOpen, (p) => <Money {...p} view="ledger" />, 'Money'],
+  ['payouts', 'Payouts', CalendarClock, (p) => <Ops {...p} view="payouts" />, 'System'], ['system', 'System & Audit', Server, (p) => <Ops {...p} view="system" />, 'System'],
+];
+
+export default function AdminApp() {
+  const { admin, logout } = useAdmin(); const nav = useNavigate();
+  const [tab, setTab] = useTab(TABS.map((t) => t[0]), 'overview');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const pend = useAsync(async () => (admin ? (await adminApi.get('/overview')).totals : null), [tab, admin]);
+  if (!admin) return <Navigate to={ADMIN_LOGIN} replace />;
+  const [, label, , View] = TABS.find((t) => t[0] === tab); const counts = { deposits: pend.data?.pendingDeposits, withdrawals: pend.data?.pendingWithdrawals };
+  const pickTab = (k) => { setTab(k); setMenuOpen(false); };
+  let last = '';
   return (
-    <div className="login-bg"><motion.form onSubmit={submit} className="card pad" style={{ width: '100%', maxWidth: 400 }} initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
-      <div className="pulse-bar" style={{ margin: '-20px -20px 20px', borderRadius: '10px 10px 0 0' }} />
-      <div className="a-brand" style={{ padding: 0, marginBottom: 18 }}><i><ShieldCheck size={17} /></i><div>Safe Global<small>Operations console</small></div></div>
-      {done ? <div className="center"><LottieIcon kind="success" size={110} loop={false} /><p className="muted">Access granted</p></div> : <div className="form">
-        <Field label="Admin email"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" autoFocus /></Field>
-        <Field label="Password"><div style={{ position: 'relative' }}><input type={show ? 'text' : 'password'} value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" style={{ paddingRight: 40 }} /><button type="button" className="icon-btn" style={{ position: 'absolute', right: 3, top: 3 }} onClick={() => setShow(!show)}>{show ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></Field>
-        <Button loading={busy} type="submit" size="lg">Sign in</Button>
-        <p className="tiny muted center">Authorised personnel only. Failed attempts are rate-limited and audited.</p></div>}
-    </motion.form></div>
+    <div className="a-shell">
+      <AdminBackdrop />
+      {menuOpen && <div className="a-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
+      <aside className={`a-side ${menuOpen ? 'open' : ''}`}>
+        <div className="row between" style={{ alignItems: 'flex-start' }}>
+          <div className="a-brand"><SafeGlobalMark size={36} /><div>Safe Global<small>Operations</small></div></div>
+          <button type="button" className="icon-btn a-close-btn" onClick={() => setMenuOpen(false)} aria-label="Close menu"><X size={20} /></button>
+        </div>
+        <nav className="a-nav">{TABS.map(([k, l, I, , g]) => { const head = g !== last; last = g; return (<span key={k} style={{ display: 'contents' }}>{head && <div className="a-group">{g}</div>}<button className={tab === k ? 'on' : ''} onClick={() => pickTab(k)}><I size={17} />{l}{counts[k] > 0 && <span className="cnt">{counts[k]}</span>}</button></span>); })}</nav>
+        <div className="a-foot"><span className="trunc">{admin.email}</span><button className="btn btn-ghost btn-sm" onClick={() => { logout(); nav(ADMIN_LOGIN); }}><LogOut size={14} />Sign out</button></div></aside>
+      <div className="a-main">
+        <div className="a-top">
+          <div className="row" style={{ gap: 12 }}>
+            <button type="button" className="icon-btn a-menu-btn" onClick={() => setMenuOpen(true)} aria-label="Open menu"><Menu size={21} /></button>
+            <div><h1>{label}</h1><p>Safe Global operations console</p></div>
+          </div>
+          <div className="row" style={{ gap: 14 }}><span className="live"><i />Live</span><NotificationBell setTab={setTab} /></div>
+        </div>
+        <div className="a-body"><Suspense fallback={<Spinner />}><AnimatePresence mode="wait"><motion.div key={tab} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}><View setTab={setTab} /></motion.div></AnimatePresence></Suspense></div>
+      </div>
+    </div>
   );
 }

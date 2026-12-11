@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import { config } from '../config/env.js';
@@ -12,7 +10,7 @@ import { emit } from './events.js';
 const COLS = ['users', 'stakes', 'ledger', 'deposits', 'withdrawals', 'audit', 'jobs'];
 const blank = () => ({ users: [], stakes: [], ledger: [], deposits: [], withdrawals: [], audit: [], jobs: [], settings: null });
 let state = blank();
-let mode = 'json';
+let mode = 'memory';
 let mongoReady = false;
 let migrateSnapshots = false;
 let timer = null;
@@ -30,11 +28,6 @@ function reindex() {
   keys = new Set(state.ledger.filter((e) => e.key).map((e) => e.key));
   byCode.clear(); byWallet.clear();
   for (const u of state.users) { byCode.set(u.referralCode, u); byWallet.set(u.walletAddress, u); }
-}
-function readJson() {
-  try { if (fs.existsSync(config.dataFile)) return { ...blank(), ...JSON.parse(fs.readFileSync(config.dataFile, 'utf8')) }; }
-  catch (e) { console.error('JSON store unreadable:', e.message); }
-  return null;
 }
 
 export async function init() {
@@ -62,18 +55,17 @@ export async function init() {
         state.settings = settingsData;
       } else state.settings = legacy.get('settings') || null;
       migrateSnapshots = snapshots.length > 0;
-      // MongoDB is empty: import the existing JSON file data into MongoDB once.
-      if (!COLS.some((name) => state[name].length) && !state.settings) state = readJson() || blank();
       mongoReady = true;
       mode = 'mongo';
       console.log('[store] MongoDB connected');
     } catch (e) {
-      // MongoDB is required: never fall back silently to the JSON file, or data would be saved in the wrong place.
+      // MongoDB is required: never fall back silently to a file, or data would be saved in the wrong place.
       throw new Error(`[store] Could not connect to MongoDB (${e.message}). Check MONGO_URI in backend/.env and your Atlas Network Access (IP whitelist).`);
     }
   } else {
-    if (!config.allowJsonStore) throw new Error('[store] MONGO_URI is empty. Set MONGO_URI in backend/.env (or USE_JSON_STORE=true for a local JSON-only test).');
-    state = readJson() || blank();
+    if (!config.allowMemoryStore) throw new Error('[store] MONGO_URI is empty. Set MONGO_URI in backend/.env. (USE_MEMORY_STORE=true is only for automated tests: nothing is saved anywhere.)');
+    // Tests only: state stays in this process, so a second init() behaves like reloading from the database.
+    console.warn('[store] MEMORY mode (tests only): nothing is saved to disk or database.');
   }
   for (const c of COLS) if (!Array.isArray(state[c])) state[c] = [];
   const d = defaultSettings();
@@ -86,14 +78,6 @@ export async function init() {
 }
 
 // ---- persistence helpers -------------------------------------------------------------------------
-function writeJson() {
-  try {
-    fs.mkdirSync(path.dirname(config.dataFile), { recursive: true });
-    const tmp = `${config.dataFile}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(state));
-    fs.renameSync(tmp, config.dataFile);
-  } catch (e) { console.error('[store] JSON persist failed:', e.message); }
-}
 // Settings (packages, plans, terms...) are saved on their own so that a problem in another collection
 // (users, ledger...) can never stop an admin's package changes from reaching MongoDB.
 async function writeSettingsMongo() {
@@ -110,7 +94,6 @@ async function writePackagesMirror() {
 }
 // Used by the admin panel: returns only after the settings are really stored (throws if they are not).
 export async function saveSettingsNow() {
-  writeJson();
   if (mode === 'mongo' && mongoReady) {
     try { await writeSettingsMongo(); }
     catch (e) { console.error('[store] settings save failed:', e.message); throw new Error(`Database save failed: ${e.message}`); }
@@ -121,7 +104,6 @@ export async function saveSettingsNow() {
 
 export async function flush() {
   clearTimeout(timer); timer = null;
-  writeJson();
   if (mode === 'mongo' && mongoReady) {
     let failed = null;
     // 1) settings first - most important, admin edits live here
@@ -199,7 +181,7 @@ export function newUser({ fullName, walletAddress, referralCode, referredBy, isR
   };
 }
 export function generateCode() {
-  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ123456789';
   for (;;) {
     let c = 'SG';
     for (let i = 0; i < 6; i++) c += abc[crypto.randomInt(abc.length)];

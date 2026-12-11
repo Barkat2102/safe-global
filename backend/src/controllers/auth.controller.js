@@ -5,11 +5,12 @@ import { HttpError, asyncHandler } from '../utils/helpers.js';
 import { signToken } from '../middleware/auth.js';
 import { ROOT } from '../config/constants.js';
 import { config } from '../config/env.js';
+import { cleanName } from '../utils/name.js';
 
 const NONCE_TTL = 10 * 60 * 1000;
-// Members have no name: the wallet address is the identity everywhere (member app, sponsor lookup, admin).
 const shortWallet = (w) => `${String(w).slice(0, 6)}…${String(w).slice(-4)}`;
-const displayName = (u) => (u.isRoot ? String(u.fullName || u.referralCode) : (u.walletAddress ? shortWallet(u.walletAddress) : u.referralCode));
+// The member's own name is shown everywhere; the short wallet is only a fallback for old accounts without a name.
+const displayName = (u) => String(u.fullName || '').trim() || (u.walletAddress ? shortWallet(u.walletAddress) : u.referralCode);
 // ---- admin brute-force lock (on top of the per-IP limiter) ----
 const MAX_FAILS = 5; const LOCK_MS = 15 * 60 * 1000; const fails = new Map();
 const sha = (v) => crypto.createHash('sha256').update(String(v)).digest();
@@ -58,25 +59,26 @@ export const getNonce = asyncHandler(async (req, res) => {
   res.json({ success: true, nonce, message, issuedAt });
 });
 
-function register({ wallet, sponsorCode }) {
+function register({ wallet, sponsorCode, fullName }) {
+  const name = cleanName(fullName);   // name is mandatory and validated (letters + spaces only)
   if (!store.settings().terms.registrationOpen) throw new HttpError(403, 'Registration is currently closed.');
   // A sponsor referral code is mandatory for EVERY new account (including the very first member).
   if (!sponsorCode) throw new HttpError(400, 'A valid sponsor referral code is mandatory.');
   const sp = store.userByCode(String(sponsorCode).trim().toUpperCase());
   if (!sp) throw new HttpError(400, 'A valid sponsor referral code is required.');
   const referredBy = sp.referralCode;
-  return store.addUser(store.newUser({ fullName: shortWallet(wallet), walletAddress: wallet, referralCode: store.generateCode(), referredBy }));
+  return store.addUser(store.newUser({ fullName: name, walletAddress: wallet, referralCode: store.generateCode(), referredBy }));
 }
 
 export const verify = asyncHandler(async (req, res) => {
-  const { address, signature, sponsorCode } = req.body || {};
+  const { address, signature, sponsorCode, fullName } = req.body || {};
   if (!address || !ethers.isAddress(address) || !signature) throw new HttpError(400, 'Wallet address and signature are required.');
   const wallet = address.toLowerCase(); const rec = store.takeNonce(wallet);
   if (!rec || rec.expiresAt < Date.now()) throw new HttpError(400, 'Sign-in challenge expired. Request a new one.');
   let rec2; try { rec2 = ethers.verifyMessage(rec.message, signature).toLowerCase(); } catch { throw new HttpError(401, 'Invalid signature.'); }
   if (rec2 !== wallet) throw new HttpError(401, 'Signature does not match this wallet.');
   let user = store.userByWallet(wallet);
-  if (rec.isRegistration) { if (user) throw new HttpError(409, 'This wallet is already registered. Sign in instead.'); user = register({ wallet, sponsorCode }); }
+  if (rec.isRegistration) { if (user) throw new HttpError(409, 'This wallet is already registered. Sign in instead.'); user = register({ wallet, sponsorCode, fullName }); }
   else if (!user) throw new HttpError(404, 'This wallet is not registered yet.', { notRegistered: true });
   if (user.blocked) throw new HttpError(403, 'This account has been suspended.');
   res.json({ success: true, token: signToken(user), user });

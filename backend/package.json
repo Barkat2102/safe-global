@@ -10,7 +10,8 @@
     "test": "node tests/engine.test.js && node tests/payout-automation.test.js",
     "test:mongo": "node tests/mongo-persistence.test.js",
     "seed": "node scripts/seed-demo.js",
-    "deploy:vault": "node scripts/deploy-vault.js"
+    "deploy:vault": "node scripts/deploy-vault.js",
+     "migrate:json": "node scripts/test-income-rules.js"
   },
   "engines": {
     "node": ">=18"

@@ -1,3 +1,4 @@
+
 import { Router } from 'express';
 import * as store from '../services/store.js';
 import * as auth from '../controllers/auth.controller.js';
@@ -61,6 +62,7 @@ ad.post('/withdrawals/:id/status', a.updateWithdrawal);
 ad.get('/ledger', a.ledger);
 ad.get('/ledger/export', a.ledgerExport);
 ad.get('/packages/:id/buyers', a.packageBuyers);
+ad.post('/stakes/:id/check-payment', a.checkStakePayment);
 ad.get('/settings', a.getSettings);
 ad.put('/settings/:section', a.putSection);
 ad.post('/rates', a.setRate);

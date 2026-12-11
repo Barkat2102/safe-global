@@ -5,6 +5,7 @@ import { INCOME_TYPES } from '../config/constants.js';
 import { signImpersonationToken } from '../middleware/auth.js';
 import { HttpError, asyncHandler, isTxHash, paginate, r4, utcDate, addDays, dayStartMs } from '../utils/helpers.js';
 import * as scheduler from '../services/scheduler.js';
+import { explorerBase, inspectSfpPayment } from '../services/chain.js';
 
 const adminName = (req) => req.user?.email || 'admin';
 const matches = (u, q) => !q || [u.fullName, u.referralCode, u.walletAddress].some((x) => String(x).toLowerCase().includes(q));
@@ -44,7 +45,7 @@ export const userDetail = asyncHandler(async (req, res) => {
   const u = store.userByCode(req.params.code); if (!u) throw new HttpError(404, 'Member not found.');
   const g = eng.buildGraph(); const ev = eng.evalRank(u.referralCode, g);
   res.json({
-    success: true, user: u, sponsor: store.userByCode(u.referredBy)?.fullName || '-', rank: ev.rank, stats: ev.stats, unlockedLevels: eng.unlockedLevels(ev.stats.validDirects),
+    success: true, explorer: explorerBase(), user: u, sponsor: store.userByCode(u.referredBy)?.fullName || '-', rank: ev.rank, stats: ev.stats, unlockedLevels: eng.unlockedLevels(ev.stats.validDirects),
     stakes: store.stakes().filter((s) => s.userCode === u.referralCode).map((s) => ({ ...s, pkgName: eng.pkgOf(s)?.name })),
     ledger: store.ledger().filter((e) => e.userCode === u.referralCode).sort((a, b) => b.ts - a.ts).slice(0, 40),
   });
@@ -168,6 +169,24 @@ function sanitize(section, value) {
   if (section === 'levelBonus' || section === 'levelOpen') rows.forEach((r, i) => { if (r.from < 1 || r.to > 25 || r.from > r.to) throw new HttpError(400, `Row ${i + 1}: levels must be within 1-25 and from <= to.`); });
   return rows;
 }
+// Admin: re-check a package payment on the BSC chain (what BscScan shows) and remember the result on the stake.
+export const checkStakePayment = asyncHandler(async (req, res) => {
+  const stake = store.stakes().find((s) => s.id === String(req.params.id));
+  if (!stake) throw new HttpError(404, 'Purchase not found.');
+  const user = store.userByCode(stake.userCode);
+  const txHash = stake.payment?.txHash || '';
+  let result;
+  if (!txHash) {
+    result = { state: 'internal', message: stake.source === 'income' ? 'Paid from the member income balance (re-invest). There is no on-chain payment for this purchase.' : 'Paid from the member deposit balance. There is no direct on-chain payment for this purchase - check the member\'s deposit (Deposits tab) instead.' };
+  } else {
+    result = await inspectSfpPayment({ txHash, from: user?.walletAddress, expectedAmount: stake.amount, token: stake.payment?.tokenAddress, receiver: stake.payment?.to });
+  }
+  const base = explorerBase();
+  const check = { state: result.state, message: result.message, at: Date.now(), by: adminName(req), confirmations: result.confirmations ?? null, blockNumber: result.blockNumber ?? null };
+  stake.paymentCheck = check; store.save();
+  store.audit({ action: 'PAYMENT_CHECK', admin: adminName(req), member: stake.userCode, amount: stake.amount, reason: `${result.state}: ${txHash || 'no tx'}` });
+  res.json({ success: true, ...result, txHash, explorerUrl: txHash && base ? `${base}/tx/${txHash}` : null, check });
+});
 // Everyone who bought a given package: member name / code / wallet, amount, status, exact date & time.
 export const packageBuyers = asyncHandler(async (req, res) => {
   const id = String(req.params.id);
@@ -175,12 +194,12 @@ export const packageBuyers = asyncHandler(async (req, res) => {
   const pkg = store.settings().packages.find((p) => p.id === id);
   const buyers = all.map((s) => {
     const u = store.userByCode(s.userCode);
-    return { id: s.id, userCode: s.userCode, fullName: u?.fullName || u?.name || '', walletAddress: u?.walletAddress || '', amount: s.amount, status: s.status, earned: s.earned || 0, source: s.source || '', createdAt: s.createdAt, lockEnd: s.lockEnd || null, txHash: s.payment?.txHash || '' };
+    return { id: s.id, userCode: s.userCode, fullName: u?.fullName || u?.name || '', walletAddress: u?.walletAddress || '', amount: s.amount, status: s.status, earned: s.earned || 0, source: s.source || '', createdAt: s.createdAt, lockEnd: s.lockEnd || null, txHash: s.payment?.txHash || '', paymentCheck: s.paymentCheck || null };
   });
   res.json({
     success: true,
     package: { id, name: pkg?.name || all[0]?.pkgSnap?.name || id, deleted: !pkg },
-    count: buyers.length, uniqueMembers: new Set(buyers.map((b) => b.userCode)).size,
+    explorer: explorerBase(), count: buyers.length, uniqueMembers: new Set(buyers.map((b) => b.userCode)).size,
     totalAmount: r4(buyers.filter((b) => b.status !== 'closed').reduce((a, b) => a + b.amount, 0)),
     buyers,
   });
@@ -210,10 +229,14 @@ export const setRate = asyncHandler(async (req, res) => {
 });
 
 // ---------- payouts / jobs ----------
-export const payouts = asyncHandler(async (_req, res) => {
+export const payouts = asyncHandler(async (req, res) => {
   const t = utcDate(); const next = addDays(t, 1); const st = store.settings();
   res.json({
-    success: true, jobs: [...store.jobs()].sort((a, b) => b.ts - a.ts).slice(0, 60), today: t,
+    success: true, ...(() => { // job history: newest first, 10 per page
+      const all = [...store.jobs()].sort((a, b) => b.ts - a.ts || String(b.key).localeCompare(String(a.key)));
+      const pg = paginate(all, req.query.page, 10);
+      return { jobs: pg.items, jobsPage: { page: pg.page, pages: pg.pages, total: pg.total, limit: pg.limit } };
+    })(), today: t,
     schedule: { automatic: true, timezoneOffsetMin: config.payoutTzOffsetMin, nextDailyRunAt: dayStartMs(next), nextDate: next, backfillDays: config.backfillDays, lastTickAt: scheduler.status.lastTickAt, lastRunAt: scheduler.status.lastRunAt, lastError: scheduler.status.lastError },
     rateDate: next, rates: st.packages.map((p) => ({ id: p.id, name: p.name, min: p.roiMin, max: p.roiMax, rate: eng.rateFor(p, next), overridden: st.rateOverrides?.[next]?.[p.id] !== undefined })), overrides: st.rateOverrides || {},
   });

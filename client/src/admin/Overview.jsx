@@ -3,6 +3,7 @@ import { ArrowDownToLine, ArrowUpFromLine, Coins, Layers, Search, TrendingUp, Us
 import { Badge, Button, Card, ErrorBox, Modal, Spinner, Stat, Status } from '../components/ui.jsx';
 import { CountUp, GrowBar } from '../components/Anim.jsx';
 import { LineChart } from './charts.jsx';
+import PaymentCheck from './PaymentCheck.jsx';
 import { adminApi } from '../lib/api.js';
 import { useAsync } from '../lib/hooks.js';
 import { fmt, fmtDate, fmtFixed, TYPE_LABEL } from '../lib/format.js';
@@ -42,7 +43,7 @@ function BuyersModal({ pkg, onClose }) {
     return t ? all.filter((b) => [b.fullName, b.userCode, b.walletAddress, b.txHash].some((x) => String(x || '').toLowerCase().includes(t))) : all;
   }, [data, q]);
   return (
-    <Modal open={!!pkg} onClose={() => { setQ(''); onClose(); }} title={pkg ? `${pkg.name} - buyers` : ''} width={980} footer={<Button variant="ghost" onClick={() => { setQ(''); onClose(); }}>Close</Button>}>
+    <Modal open={!!pkg} onClose={() => { setQ(''); onClose(); }} title={pkg ? `${pkg.name} - buyers` : ''} width={1180} footer={<Button variant="ghost" onClick={() => { setQ(''); onClose(); }}>Close</Button>}>
       {loading && !data ? <Spinner /> : error ? <ErrorBox error={error} retry={reload} /> : data && (
         <div className="col" style={{ minWidth: 0 }}>
           <div className="row wrap">
@@ -61,13 +62,14 @@ function BuyersModal({ pkg, onClose }) {
                   <div className="row between small"><span className="muted">Wallet</span><span className="mono" title={b.walletAddress}>{shortAddr(b.walletAddress)}</span></div>
                   <div className="row between small"><span className="muted">Paid from</span><span>{b.source || '-'}</span></div>
                   <div className="row between small"><span className="muted">Valid till</span><span>{b.lockEnd ? fmtDate(b.lockEnd) : 'No lock'}</span></div>
+                  <div className="col small"><span className="muted">Payment proof</span><PaymentCheck stakeId={b.id} txHash={b.txHash} source={b.source} explorer={data.explorer} initial={b.paymentCheck} /></div>
                 </div>
               ))}
             </div>
           ) : (
             <div className="table-wrap" style={{ maxHeight: '55vh', overflow: 'auto' }}>
               <table className="table">
-                <thead><tr><th>#</th><th>Member</th><th>ID</th><th>Wallet</th><th className="r">Amount (SFP)</th><th>Status</th><th>Paid from</th><th>Date &amp; time</th><th>Valid till</th></tr></thead>
+                <thead><tr><th>#</th><th>Member</th><th>ID</th><th>Wallet</th><th className="r">Amount (SFP)</th><th>Status</th><th>Paid from</th><th>Date &amp; time</th><th>Valid till</th><th>Payment (BscScan)</th></tr></thead>
                 <tbody>
                   {rows.map((b, i) => (
                     <tr key={b.id}>
@@ -80,6 +82,7 @@ function BuyersModal({ pkg, onClose }) {
                       <td className="nw">{b.source || '-'}</td>
                       <td className="nw">{fullTime(b.createdAt)}</td>
                       <td className="nw">{b.lockEnd ? fmtDate(b.lockEnd) : 'No lock'}</td>
+                      <td><PaymentCheck stakeId={b.id} txHash={b.txHash} source={b.source} explorer={data.explorer} initial={b.paymentCheck} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -144,7 +147,7 @@ export default function Overview({ setTab }) {
       <BuyersModal pkg={buyPkg} onClose={() => setBuyPkg(null)} />
 
       {/* Graph at the very bottom */}
-      <Card title="Last 14 days"><LineChart data={series} series={[{ key: 'deposits', label: 'Deposits', color: '#38BDF8' }, { key: 'stakes', label: 'New stakes', color: '#34D399' }, { key: 'income', label: 'Income paid', color: '#F59E0B' }]} /></Card>
+      <Card title="Last 14 days"><LineChart data={series} series={[{ key: 'deposits', label: 'Deposits', color: '#3DD6F5' }, { key: 'stakes', label: 'New stakes', color: '#8B6CF0' }, { key: 'income', label: 'Income paid', color: '#FACC15' }]} /></Card>
     </div>
   );
 }

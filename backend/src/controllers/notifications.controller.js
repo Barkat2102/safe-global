@@ -15,7 +15,8 @@ export const list = asyncHandler(async (req, res) => {
   for (const u of store.realUsers()) {
     items.push({
       id: `member:${u.id}`, kind: 'member', level: 'info', ts: u.createdAt, tab: 'members',
-      title: 'New member joined', body: `${short(u.walletAddress)} · sponsor ${u.referredBy || '-'}`,
+      // title: 'New member joined', body: `${short(u.walletAddress)} · sponsor ${u.referredBy || '-'}`,
+      title: 'New member joined', body: `${u.fullName ? `${u.fullName} · ` : ''}${short(u.walletAddress)} · sponsor ${u.referredBy || '-'}`,
     });
   }
 

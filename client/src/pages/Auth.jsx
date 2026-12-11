@@ -7,6 +7,7 @@ import ParticleWave from '../components/ParticleWave.jsx';
 import { BorderBeam, MagicCard, ShimmerButton } from '../components/MagicUI.jsx';
 import SafeGlobalLogo from '../components/SafeGlobalLogo.jsx';
 import { request } from '../lib/api.js';
+import { nameError, sanitizeName, NAME_MAX } from '../lib/name.js';
 import { connectWallet, hasWallet, peekAccounts } from '../lib/wallet.js';
 import WalletModal from '../components/WalletModal.jsx';
 import { useUser } from '../context/Session.jsx';
@@ -24,6 +25,8 @@ export default function Auth() {
   const [mode, setMode] = useState(
     sp.get('mode') === 'register' || sp.get('ref') || selectedPkg ? 'register' : 'login',
   );
+  const [fullName, setFullName] = useState('');
+  const [nameTouched, setNameTouched] = useState(false);
   const [sponsor, setSponsor] = useState((sp.get('ref') || '').toUpperCase());
   const [sponsorInfo, setSponsorInfo] = useState(null);
   const [status, setStatus] = useState(null);
@@ -67,6 +70,14 @@ export default function Auth() {
   const needSponsor = mode === 'register'; // sponsor code is mandatory for every new member
 
   const validate = () => {
+    if (mode === 'register') {
+      const err = nameError(fullName);
+      if (err) {
+        setNameTouched(true);
+        toast.error('Name required', err);
+        return false;
+      }
+    }
     if (mode === 'register' && needSponsor && !sponsorInfo?.verified) {
       toast.error('Sponsor code required', 'A valid sponsor referral code is mandatory to register.');
       return false;
@@ -103,7 +114,7 @@ export default function Auth() {
     }
   };
 
-  // Step 2: sign a message with the connected wallet -> register / log in. No name is needed.
+  // Step 2: sign a message with the connected wallet -> register (name required) / log in.
   const go = async () => {
     if (!conn || !validate()) return;
     setBusy(true);
@@ -116,7 +127,7 @@ export default function Auth() {
       const signature = await signer.signMessage(n.message);
       const r = await request('public', '/auth/verify', {
         method: 'POST',
-        body: { address, signature, sponsorCode: sponsor },
+        body: { address, signature, sponsorCode: sponsor, fullName: fullName.replace(/\s+/g, ' ').trim() },
       });
       signIn(r.token, r.user);
       toast.success(reg ? 'Welcome to Safe Global' : 'Signed in');
@@ -165,7 +176,7 @@ export default function Auth() {
           </h1>
           <p className="auth-lead">
             Connect any wallet — MetaMask, SafePal, Trust Wallet and more — and sign a message to access your
-            staking dashboard. No name, no password, no email. Never share your recovery phrase with anyone.
+            staking dashboard. No password and no email needed. Never share your recovery phrase with anyone.
           </p>
         </motion.div>
       </div>
@@ -214,6 +225,20 @@ export default function Auth() {
             {mode === 'register' && (
               <>
                 <Field
+                  label="Your name (required)"
+                  hint={nameTouched && !nameError(fullName) ? undefined : 'Letters and spaces only. This name is shown to your sponsor and the admin.'}
+                  error={nameTouched ? nameError(fullName) || undefined : undefined}
+                >
+                  <input
+                    value={fullName}
+                    onChange={(e) => setFullName(sanitizeName(e.target.value))}
+                    onBlur={() => setNameTouched(true)}
+                    maxLength={NAME_MAX}
+                    autoComplete="name"
+                    placeholder="e.g. Rahul Sharma"
+                  />
+                </Field>
+                <Field
                   label="Sponsor code (required)"
                   hint={
                     sponsorInfo?.verified
@@ -261,7 +286,7 @@ export default function Auth() {
             ) : (
               mode === 'register' && (
                 <div className="note">
-                  No name needed — your wallet address is your account ID.
+                  Enter your name and sponsor code, then connect your wallet to finish.
                 </div>
               )
             )}

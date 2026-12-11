@@ -15,8 +15,9 @@ export const config = {
   port: Number(process.env.PORT || 5002),
   jwtSecret: process.env.JWT_SECRET || 'dev_only_secret_change_me',
   corsOrigins: (process.env.CORS_ORIGIN || 'http://localhost:5173,http://127.0.0.1:5173').split(',').map((s) => s.trim()).filter(Boolean),
-  mongoUri: process.env.USE_JSON_STORE === 'true' ? '' : (process.env.MONGO_URI || ''),
-  allowJsonStore: process.env.USE_JSON_STORE === 'true',
+  mongoUri: process.env.USE_MEMORY_STORE === 'true' ? '' : (process.env.MONGO_URI || ''),
+  allowMemoryStore: process.env.USE_MEMORY_STORE === 'true',   // automated tests only; nothing is persisted
+  // OLD json file: no longer written by the app. Only read by `npm run migrate:json` (one-time import into MongoDB).
   dataFile: process.env.DATA_FILE || path.resolve(here, '../../data/safeglobal_db.json'),
   adminEmail: (process.env.ADMIN_EMAIL || 'admin@safeglobal.io').trim().toLowerCase(),
   adminPassword: process.env.ADMIN_PASSWORD || 'admin12345',
