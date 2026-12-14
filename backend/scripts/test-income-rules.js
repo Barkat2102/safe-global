@@ -1,36 +1,43 @@
-// TEST SCRIPT - checks that the project pays ROI, Direct Bonus and Level Income exactly like the Safe Global PDF.
+// TEST SCRIPT - checks that the project works exactly like the Safe Global PDF.
 //
 // How it works
-//   1. It builds a small, known team under a sponsor code (default SGMMFKCL), every member buys "Safe Trade".
-//   2. It lets the REAL engine pay (purchase() for the Direct Bonus, runDaily() for ROI + Level income).
+//   1. It builds a known team under a sponsor code (default SGYTWFUD); every member buys a package.
+//   2. It lets the REAL engine pay (purchase() = Direct Bonus, runDaily() = ROI + Level income + Rank reward,
+//      runMonthly() = package CTO bonus + Star Club) and runs the real withdrawal / re-invest / principal code.
 //   3. It then recalculates everything on its own, from the PDF numbers written in THIS file (not from the
-//      database settings), and compares the two. Any difference is printed as FAIL.
+//      database settings) and compares. Any difference is printed as FAIL; the exit code is 1 if anything failed.
 //
-// PDF rules used for the recalculation
-//   Direct Bonus : L1 3%, L2..L5 0.5% of the new stake, one time. Upline needs >= 200 SFP own stake ("valid count").
-//   Daily ROI    : Safe Trade 0.2% .. 1% per day, starts the day AFTER the stake is made.
-//   Level Income : % of each downline member's daily ROI: L1 15%, L2 8%, L3 5%, L4 3%, L5-20 2%, L21-25 4%.
-//                  Level N pays only if the upline has enough valid directs (200+ SFP each):
-//                  L1:1 L2:2 L3:3 L4:4 L5:5 L6-7:6 L8-9:7 L10-11:8 L12-13:9 L14-15:10 L16-17:11 L18-19:12 L20-21:13 L22-23:14 L24-25:15
-//                  AND enough own stake: 200 400 600 800 1000 1200 1500 1800 2100 2500 3000 3500 4000 5000 6000 7000 8000 9000 10000 11000 12000 14000 16000 18000 20000
+// What is checked
+//   1  Direct Bonus   L1 3%, L2-L5 0.5% of the stake; upline needs 200+ SFP own stake (valid count)
+//   2  Daily ROI      Safe Trade 0.2%-1% per day, starts the day AFTER the stake
+//   3  Level Income   15/8/5/3/2(L5-20)/4(L21-25) % of downline ROI; needs valid directs AND own stake per level
+//   4  Rank & Reward  F1..F11 from self business + HI leg + all other legs; 15 SFP/day for F1 ... ; the monthly 10%
+//                     new business in the other legs is compulsory
+//   5  Package rules  min 100 for Safe Trade, Royal Package sold out, Premium fixed 5000
+//   6  Principal      early exit deducts the income earned, no early exit after 1X, full capital after the lock
+//   7  Withdrawal     min 10, 10% fee, cannot exceed the income balance;  re-invest from income = no deduction
+//   8  (--monthly)    Premium CTO bonus 1%-2% per month + Star Club share (needs F4: 110,000 SFP on both sides)
 //
-// Team that is created (about 42 members)
+// Team that is created (about 45 members, more with --monthly)
 //   SPONSOR (own stake topped up to 20,000 SFP)
 //    |- 15 directs, 200+ SFP each (valid)        -> all 25 levels can open
 //    |- chain from direct 1 down to level 25     -> every level has a payer
+//    |- HI 13,000 SFP and OT 6,000 SFP           -> gives the sponsor Rank F1 (12,500 on the HI leg and on the other legs)
 //    |- a WEAK member (100 SFP, not valid) with a child (1,000 SFP)  -> proves "no Direct Bonus below 200 SFP"
 //    |- a LATE member who bought yesterday (300 SFP)                 -> proves "ROI starts the next day"
 //
 // STOP THE BACKEND FIRST, then (from the backend folder):
-//   node scripts/test-income-rules.js                      # sponsor SGMMFKCL
+//   node scripts/test-income-rules.js                      # sponsor SGYTWFUD
 //   node scripts/test-income-rules.js --code SGXXXXXX      # another sponsor
 //   node scripts/test-income-rules.js --days 4             # more days of ROI (default 3)
-//   node scripts/test-income-rules.js --clean              # remove everything this script created
+//   node scripts/test-income-rules.js --monthly            # ALSO test CTO bonus + Star Club (adds ~240,000 SFP of test stakes)
+//   node scripts/test-income-rules.js --clean              # remove everything this script created (do this when you are done)
 //   node scripts/test-income-rules.js --allow-memory       # dry run without MongoDB (nothing saved)
 // If NODE_ENV=production in backend/.env the script refuses; for a TEST database run it as:
 //   PowerShell:  $env:NODE_ENV="development"; node scripts/test-income-rules.js
 //
-// Every record carries seed: "sg-test-rules-v1", so --clean removes exactly that and puts the sponsor's balances back.
+// Every record carries seed: "sg-test-rules-v1", so --clean removes exactly that and puts the balances back.
+// The sponsor gets a 100 SFP test withdrawal (pending) and a 50 SFP re-invest - both are removed by --clean.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -39,7 +46,8 @@ import * as store from '../src/services/store.js';
 import * as eng from '../src/services/engine.js';
 import { cleanName } from '../src/utils/name.js';
 import { INCOME_TYPES } from '../src/config/constants.js';
-import { utcDate, dayStartMs, r4 } from '../src/utils/helpers.js';
+import { utcDate, utcMonth, dayStartMs, r4 } from '../src/utils/helpers.js';
+import { withdraw as manualWithdraw } from '../src/controllers/member.controller.js';
 
 if (config.isProd) { console.error('Refusing to run in production (NODE_ENV=production). See the note at the top of this file.'); process.exit(1); }
 
@@ -50,6 +58,12 @@ const PDF = {
   roiMin: 0.2, roiMax: 1,
   levelPct: (L) => (L === 1 ? 15 : L === 2 ? 8 : L === 3 ? 5 : L === 4 ? 3 : L <= 20 ? 2 : 4),
   needDirects: [1, 2, 3, 4, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15],
+  ranks: [['F1', 400, 12500, 12500, 15], ['F2', 1000, 25000, 25000, 25], ['F3', 2000, 55000, 55000, 50], ['F4', 3500, 110000, 110000, 105], ['F5', 5500, 250000, 250000, 250], ['F6', 12000, 500000, 500000, 450],
+    ['F7', 14000, 1250000, 1250000, 1000], ['F8', 16000, 2500000, 2500000, 2000], ['F9', 18000, 5000000, 5000000, 4000], ['F10', 20000, 12500000, 12500000, 10000], ['F11', 22000, 25000000, 25000000, 25000]]
+    .map(([rank, self, hi, other, reward]) => ({ rank, self, hi, other, reward })),
+  monthlyOtherLegPct: 10,
+  star: [{ pct: 2, ranks: ['F4', 'F5'] }, { pct: 1.5, ranks: ['F6', 'F7'] }, { pct: 1, ranks: ['F8', 'F9'] }, { pct: 0.75, ranks: ['F10'] }, { pct: 0.5, ranks: ['F11'] }],
+  premiumCto: [1, 2], minWithdraw: 10, withdrawFeePct: 10,
   needSelf: [200, 400, 600, 800, 1000, 1200, 1500, 1800, 2100, 2500, 3000, 3500, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 11000, 12000, 14000, 16000, 18000, 20000],
 };
 const TAG = 'sg-test-rules-v1';
@@ -60,7 +74,7 @@ const BIZ = ['active', 'matured'];
 const argv = process.argv.slice(2);
 const flag = (n) => argv.includes(`--${n}`);
 const opt = (n, d) => { const i = argv.indexOf(`--${n}`); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : d; };
-const CODE = String(opt('code', 'SGMMFKCL')).trim().toUpperCase();
+const CODE = String(opt('code', 'SGYTWFUD')).trim().toUpperCase();
 const DAYS = Math.max(2, Math.min(30, Number(opt('days', 3)) || 3));
 const DAY = 864e5; const now = Date.now();
 const keep = (arr, fn) => { const k = arr.filter(fn); arr.length = 0; arr.push(...k); };
@@ -109,10 +123,12 @@ function clean() {
   }
   const removed = { users: seedCodes.size };
   removed.ledger = L.length; keep(L, (e) => !isSeed(e) && !seedCodes.has(e.userCode) && !stakeIds.has(e.ref)); removed.ledger -= L.length;
+  const soldDec = {}; for (const st of store.stakes()) if (stakeIds.has(st.id)) soldDec[st.packageId] = (soldDec[st.packageId] || 0) + 1;
   removed.stakes = store.stakes().length; keep(store.stakes(), (s) => !stakeIds.has(s.id)); removed.stakes -= store.stakes().length;
+  keep(store.withdrawals(), (w) => !isSeed(w));
   removed.deposits = store.deposits().length; keep(store.deposits(), (d) => !isSeed(d) && !seedCodes.has(d.userCode)); removed.deposits -= store.deposits().length;
   keep(store.users(), (u) => !isSeed(u));
-  for (const p of settings.packages || []) p.sold = store.stakes().filter((s) => s.packageId === p.id).length;
+  for (const p of settings.packages || []) p.sold = Math.max(0, Number(p.sold) - (soldDec[p.id] || 0));   // keeps Royal 'sold out'
   return { ...removed, reversed };
 }
 if (store.users().some(isSeed) || flag('clean')) {
@@ -127,7 +143,7 @@ const settings = store.settings();
 const pkg = settings.packages.find((p) => p.id === PACKAGE);
 if (!pkg || pkg.active === false) await die('Package "Safe Trade" is not available (Admin > Packages).');
 const startAt = now - DAYS * DAY;
-const stamp = (from, ts) => { const L = store.ledger(); for (let i = from; i < L.length; i++) L[i].ts = ts + (i - from) * 5; };
+const stamp = (from, ts) => { const L = store.ledger(); for (let i = from; i < L.length; i++) { L[i].ts = ts + (i - from) * 5; L[i].seed = TAG; } };   // seed tag => --clean can undo it
 const selfBiz = (code) => store.stakes().reduce((a, s) => (s.userCode === code && BIZ.includes(s.status) ? a + s.amount : a), 0);
 
 const expectedDirect = new Map();     // ledger key -> expected amount (calculated from the PDF)
@@ -135,13 +151,14 @@ const seedStakes = [];                // { stake, user, created }
 const people = {};                    // role -> user
 let seq = 0;
 
-function buy(u, amount, at) {
+function buy(u, amount, at, pkgId = PACKAGE) {
   const li = store.ledger().length;
   store.addDeposit({ id: store.uid('dp'), userCode: u.referralCode, txHash: txh(), amount, status: 'confirmed', ts: at - 60000, verified: 'seed', reviewedBy: 'seed', reviewedAt: at, note: 'rules test', seed: TAG });
   const e = store.credit(u, 'deposit', amount, 'DEPOSIT', { note: 'rules test' }); if (e) e.seed = TAG;
-  const s = eng.purchase(u, { packageId: PACKAGE, amount });
+  const s = eng.purchase(u, { packageId: pkgId, amount });
   s.createdAt = at; s.seed = TAG;
-  if (s.lockEnd) { const d = new Date(at); d.setUTCMonth(d.getUTCMonth() + Number(pkg.lockMonths)); s.lockEnd = d.getTime(); }
+  const sp = store.settings().packages.find((p) => p.id === pkgId);
+  if (s.lockEnd) { const d = new Date(at); d.setUTCMonth(d.getUTCMonth() + Number(sp.lockMonths)); s.lockEnd = d.getTime(); }
   stamp(li, at);
   // PDF: Direct Bonus to 5 uplines, only if the upline has >= 200 SFP own stake
   let up = store.userByCode(u.referredBy);
@@ -153,12 +170,12 @@ function buy(u, amount, at) {
   seedStakes.push({ stake: s, user: u, createdAt: at });
   return s;
 }
-function member(role, parent, amount, at = null) {
+function member(role, parent, amount, at = null, pkgId = PACKAGE) {
   seq++;
   const when = at ?? startAt + seq * 60000;
   const u = store.addUser(store.newUser({ fullName: nextName(), walletAddress: walletFor(`${role}`), referralCode: store.generateCode(), referredBy: parent.referralCode }));
   u.isTest = true; u.seed = TAG; u.createdAt = when - 3600000;
-  buy(u, amount, when); people[role] = u; return u;
+  buy(u, amount, when, pkgId); people[role] = u; return u;
 }
 
 // 0. sponsor own stake -> 20,000 SFP (needed for level 25; also >= 200 for the Direct Bonus)
@@ -173,11 +190,17 @@ for (let L = 2; L <= 25; L++) up = member(`C${L}`, up, 100);
 member('W', sponsor, 100); member('X', people.W, 1000);
 // 4. late buyer: bought yesterday, so ROI may only start today
 member('LATE', sponsor, 300, now - DAY);
+// 5. Rank F1 needs 12,500 SFP on the biggest leg (HI) and 12,500 on all the other legs together
+member('HI', sponsor, 13000); member('OT', sponsor, 6000);
+// 6. (--monthly) Rank F4 + Star Club need 110,000 SFP on the HI leg and on the other legs; one Premium stake for the CTO bonus
+if (flag('monthly')) { member('BIG1', sponsor, 115000); member('BIG2', sponsor, 60000); member('BIG3', sponsor, 60000); member('PREM', sponsor, 5000, null, 'premium'); }
 
 // ================================================================ let the REAL engine pay
 const dates = Array.from({ length: DAYS }, (_, k) => utcDate(new Date(now - (DAYS - 1 - k) * DAY)));
 { const wanted = new Set(dates.map((d) => `daily:${d}`)); keep(store.jobs(), (j) => !wanted.has(j.key)); }
 for (const d of dates) { const li = store.ledger().length; eng.runDaily(d); stamp(li, dayStartMs(d) + 60000); }
+const MONTH = utcMonth(now);
+if (flag('monthly')) { keep(store.jobs(), (j) => j.key !== `monthly:${MONTH}`); const li = store.ledger().length; eng.runMonthly(MONTH); stamp(li, now); keep(store.jobs(), (j) => j.key !== `monthly:${MONTH}`); }   // job record removed again, so the real month-end payout is not blocked
 await store.flush();
 
 // ================================================================ the checks
@@ -211,12 +234,12 @@ for (const { stake, createdAt } of seedStakes) {
   for (const e of rows) {
     const date = e.key.split(':')[2]; const rate = (e.amount / stake.amount) * 100;
     ok(rate >= PDF.roiMin - 0.0001 && rate <= PDF.roiMax + 0.0001, `ROI rate ${rate.toFixed(4)}% on ${date} is outside 0.2% - 1%`);
-    rateByDate[date] = rateByDate[date] ?? rate; ok(Math.abs(rateByDate[date] - rate) < 0.001, `ROI rate differs between stakes on ${date}`);
+    const rk = `${stake.packageId} ${date}`; rateByDate[rk] = rateByDate[rk] ?? rate; ok(Math.abs(rateByDate[rk] - rate) < 0.001, `ROI rate differs between ${stake.packageId} stakes on ${date}`);
   }
 }
 const late = seedStakes.find((s) => s.user === people.LATE);
 ok(!ledger.some((e) => e.type === 'ROI' && e.ref === late.stake.id && e.key.endsWith(utcDate(late.createdAt))), 'LATE member got ROI on the day of purchase - must start the next day');
-console.log(`  ROI checked for ${seedStakes.length} stakes over ${DAYS} days. Daily rates: ${Object.entries(rateByDate).map(([d, r]) => `${d.slice(5)}=${r.toFixed(2)}%`).join('  ')}`);
+console.log(`  ROI checked for ${seedStakes.length} stakes over ${DAYS} days. Daily rates (Safe Trade): ${Object.entries(rateByDate).filter(([k]) => k.startsWith('safe-trade')).map(([k, r]) => `${k.slice(-5)}=${r.toFixed(2)}%`).join('  ')}`);
 
 // ---- 3. Level Income (full recalculation)
 section('3. Level Income  (% of downline ROI; needs enough valid directs AND own stake per level)');
@@ -242,8 +265,8 @@ unexpected.slice(0, 3).forEach((e) => console.log(`  FAIL  level income paid tha
 ok(missing === 0, `${missing} level income payment(s) missing`); ok(wrong === 0, `${wrong} level income payment(s) with a wrong amount`); ok(unexpected.length === 0, `${unexpected.length} unexpected level income payment(s)`);
 console.log(`  ${expectedLevel.size} payments expected and compared, ${blocked} correctly blocked by the open-criteria / self-business rules.`);
 
-// ---- 4. level table for the sponsor
-section(`4. ${CODE} level table  (own stake ${sb(CODE)} SFP, valid directs ${validDirects(CODE)})`);
+// ---- 3b. level table for the sponsor
+section(`3b. ${CODE} level table  (own stake ${sb(CODE)} SFP, valid directs ${validDirects(CODE)})`);
 console.log('  Level | pay % | need directs | need self | open | members | level income');
 const depth = new Map([[CODE, 0]]); const q = [CODE];
 while (q.length) { const c = q.shift(); for (const k of children.get(c) || []) { depth.set(k, depth.get(c) + 1); q.push(k); } }
@@ -255,10 +278,99 @@ for (let L = 1; L <= 25; L++) {
   if (open && n > 0 && !(got > 0)) { fail++; console.log(`  FAIL  level ${L} is open and has members but paid nothing`); } else pass++;
 }
 
+// ---- 4. Rank & Reward (own recalculation of every member's rank)
+section('4. Rank & Reward  (self + HI leg + other legs; monthly 10% new business in the other legs)');
+const allStakes = store.stakes().filter((s) => BIZ.includes(s.status));
+const selfByMonth = new Map();                                   // month ('' = all time) -> Map(user -> SFP)
+const selfMap = (month) => { if (!selfByMonth.has(month)) { const m = new Map(); allStakes.forEach((s) => { if (!month || utcMonth(s.createdAt) === month) m.set(s.userCode, (m.get(s.userCode) || 0) + s.amount); }); selfByMonth.set(month, m); } return selfByMonth.get(month); };
+const subCache = new Map();
+const subtree = (code, month) => { const k = `${code}|${month}`; if (subCache.has(k)) return subCache.get(k); let t = selfMap(month).get(code) || 0; for (const c of children.get(code) || []) t += subtree(c, month); subCache.set(k, t); return t; };
+function rankOf(code, month) {
+  const self = selfMap('').get(code) || 0;
+  const legs = (children.get(code) || []).map((c) => ({ biz: subtree(c, ''), mon: subtree(c, month) }));
+  let hi = null; for (const l of legs) if (!hi || l.biz > hi.biz) hi = l;
+  const hiBiz = hi ? hi.biz : 0; const other = legs.reduce((a, l) => a + l.biz, 0) - hiBiz; const otherMonth = legs.filter((l) => l !== hi).reduce((a, l) => a + l.mon, 0);
+  let best = null; for (const r of PDF.ranks) if (self >= r.self && hiBiz >= r.hi && other >= r.other && (!best || r.reward >= best.reward)) best = r;
+  return { best, self, hiBiz, other, otherMonth, monthlyOk: !best || otherMonth >= (best.other * PDF.monthlyOtherLegPct) / 100 };
+}
+const realUsers = users.filter((u) => !u.isRoot);
+const expectedRank = new Map();
+for (const d of dates) for (const u of realUsers) { const r = rankOf(u.referralCode, d.slice(0, 7)); if (r.best && r.monthlyOk && !u.blocked) expectedRank.set(`rank:${u.referralCode}:${d}`, r.best.reward); }
+let rMissing = 0; let rWrong = 0;
+for (const [key, amt] of expectedRank) { const r = byKey.get(key); if (!r) { rMissing++; if (rMissing <= 3) console.log(`  FAIL  missing rank reward ${key} (expected ${amt})`); } else if (!near(r.amount, amt)) { rWrong++; console.log(`  FAIL  ${key}: expected ${amt}, got ${r.amount}`); } }
+const rExtra = ledger.filter((e) => e.type === 'RANK' && isSeed(e) && !expectedRank.has(e.key));
+rExtra.slice(0, 3).forEach((e) => console.log(`  FAIL  rank reward paid that the PDF does not allow: ${e.key} (${e.amount})`));
+ok(rMissing === 0, `${rMissing} rank reward(s) missing`); ok(rWrong === 0, `${rWrong} rank reward(s) with a wrong amount`); ok(rExtra.length === 0, `${rExtra.length} unexpected rank reward(s)`);
+const sr = rankOf(CODE, dates[dates.length - 1].slice(0, 7));
+ok(Boolean(sr.best), `sponsor reached no rank (self ${sr.self}, HI leg ${sr.hiBiz}, other legs ${sr.other}) - expected at least F1`);
+console.log(`  ${CODE}: self ${sr.self}, HI leg ${sr.hiBiz}, other legs ${sr.other} -> rank ${sr.best ? sr.best.rank : '-'} (${sr.best ? sr.best.reward : 0} SFP/day), monthly 10% rule ${sr.monthlyOk ? 'met' : 'NOT met'}. ${expectedRank.size} rank payments compared.`);
+
+// ---- 5. Monthly: package CTO + Star Club
+if (flag('monthly')) {
+  section(`5. CTO bonus + Star Club for ${MONTH}  (Premium CTO 1%-2% per month; Star Club % of the month's turnover shared by the rank holders)`);
+  const prem = seedStakes.find((x) => x.user === people.PREM).stake;
+  const cto = ledger.filter((e) => e.type === 'CTO' && seedIds.has(e.ref));
+  ok(cto.length === 1 && cto[0].ref === prem.id, `expected exactly 1 CTO payment (Premium stake) - got ${cto.length}`);
+  if (cto[0]) { const rate = (cto[0].amount / prem.amount) * 100; ok(rate >= PDF.premiumCto[0] - 0.0001 && rate <= PDF.premiumCto[1] + 0.0001 && Math.abs(((rate - PDF.premiumCto[0]) / 0.25) - Math.round((rate - PDF.premiumCto[0]) / 0.25)) < 0.001, `Premium CTO rate ${rate.toFixed(4)}% is not a 0.25% step between 1% and 2%`); console.log(`  Premium CTO this month: ${cto[0].amount} SFP = ${rate.toFixed(2)}% of ${prem.amount}`); }
+  const turnover = store.stakes().filter((st) => utcMonth(st.createdAt) === MONTH && st.status !== 'closed').reduce((a, st) => a + st.amount, 0);
+  const holders = realUsers.map((u) => ({ u, r: rankOf(u.referralCode, MONTH) })).filter((x) => x.r.best && x.r.monthlyOk && !x.u.blocked);
+  let starChecked = 0;
+  for (const tier of PDF.star) {
+    const qual = holders.filter((x) => tier.ranks.includes(x.r.best.rank)); if (!qual.length) continue;
+    const share = r4((turnover * tier.pct) / 100 / qual.length);
+    for (const x of qual) { const e = byKey.get(`star:${x.u.referralCode}:${MONTH}`); ok(e && near(e.amount, share), `Star Club ${x.u.referralCode} (${x.r.best.rank}): expected ${share}, got ${e ? e.amount : 'nothing'}`); starChecked++; }
+  }
+  const starExtra = ledger.filter((e) => e.type === 'STAR' && isSeed(e) && !holders.some((x) => e.key === `star:${x.u.referralCode}:${MONTH}`));
+  ok(starExtra.length === 0, `${starExtra.length} Star Club payment(s) to members who do not qualify`);
+  ok(starChecked > 0, 'no Star Club holder found - the sponsor should be F4 (110,000 SFP on the HI leg and on the other legs)');
+  console.log(`  Month turnover ${turnover} SFP, ${starChecked} Star Club payment(s) compared. (Job record is removed again; run --clean when you are done.)`);
+}
+
+// ---- 6. Package rules
+section('6. Package rules  (Safe Trade min 100, Royal sold out, Premium fixed 5000)');
+const tryBuy = (u, args) => { try { eng.purchase(u, args); return null; } catch (e) { return e.message || String(e); } };
+const probe = people.W;
+const e1 = tryBuy(probe, { packageId: 'safe-trade', amount: 99 }); ok(e1 && /Minimum/i.test(e1), `Safe Trade with 99 SFP should be refused (got: ${e1 || 'accepted'})`);
+const e2 = tryBuy(probe, { packageId: 'royal', amount: 9000 }); ok(e2 && /sold out/i.test(e2), `Royal Package must be sold out (got: ${e2 || 'accepted'})`);
+const e3 = tryBuy(probe, { packageId: 'premium', amount: 4000 }); ok(e3 && /Minimum|fixed/i.test(e3), `Premium with 4000 SFP should be refused (got: ${e3 || 'accepted'})`);
+const e4 = tryBuy(probe, { packageId: 'premium', amount: 5001 }); ok(e4 && /Maximum|fixed/i.test(e4), `Premium with 5001 SFP should be refused (got: ${e4 || 'accepted'})`);
+console.log('  4 package rules checked.');
+
+// ---- 7. Principal withdrawal (calculated on sample stakes, nothing is saved)
+section('7. Principal withdrawal  (income earned is deducted; no early exit after 1X; full capital after the lock)');
+const sample = (o) => ({ id: 'sample', userCode: 'x', packageId: 'safe-trade', amount: 100, earned: 0, status: 'active', lockEnd: now + 400 * DAY, createdAt: now, ...o });
+const p1 = eng.principalQuote(sample({ earned: 30 })); ok(p1.ok && near(p1.payout, 70) && near(p1.deduction, 30), `early exit with 30 earned: expected payout 70 / deduction 30, got ${JSON.stringify(p1)}`);
+const p2 = eng.principalQuote(sample({ earned: 100 })); ok(p2.ok === false, '1X reached (earned = stake): early principal withdrawal must be refused');
+const p3 = eng.principalQuote(sample({ earned: 100, lockEnd: now - DAY })); ok(p3.ok && near(p3.payout, 100) && p3.deduction === 0, 'after the lock period the full principal must be paid');
+const p4 = eng.principalQuote(sample({ packageId: 'premium', amount: 5000, pkgSnap: undefined })); ok(p4.ok === false, 'Premium (no early exit) must be locked until the lock period ends');
+console.log('  4 principal rules checked.');
+
+// ---- 8. Withdrawal + re-invest (real code, on the sponsor account; removed by --clean)
+section('8. Withdrawal & re-invest  (min 10, 10% fee, not above the balance; re-invest from income = no deduction)');
+const callWithdraw = async (amount) => { const res = { body: null, json(o) { this.body = o; } }; let err = null; await manualWithdraw({ user: sponsor, body: { amount, address: /^0x[a-fA-F0-9]{40}$/.test(sponsor.walletAddress || '') ? sponsor.walletAddress : `0x${'a'.repeat(40)}` } }, res, (e) => { err = e; }); return { res: res.body, err }; };
+const wli = store.ledger().length;
+const w1 = await callWithdraw(PDF.minWithdraw - 1); ok(w1.err && /Minimum/i.test(w1.err.message), `withdrawal of ${PDF.minWithdraw - 1} SFP must be refused (minimum ${PDF.minWithdraw})`);
+const w2 = await callWithdraw(sponsor.incomeBalance + 1000); ok(w2.err && /exceeds/i.test(w2.err.message), 'withdrawal above the income balance must be refused');
+const before = sponsor.incomeBalance;
+const w3 = await callWithdraw(100);
+ok(!w3.err && w3.res?.withdrawal, `withdrawal of 100 SFP failed: ${w3.err?.message}`);
+if (w3.res?.withdrawal) {
+  const w = w3.res.withdrawal; w.seed = TAG;
+  ok(near(w.fee, 100 * PDF.withdrawFeePct / 100) && near(w.net, 100 - 100 * PDF.withdrawFeePct / 100), `fee/net should be 10/90, got ${w.fee}/${w.net}`);
+  ok(near(before - sponsor.incomeBalance, 100), `income balance should drop by exactly 100, dropped ${r4(before - sponsor.incomeBalance)}`);
+  ok(w.status === 'pending', `withdrawal status should be pending, is ${w.status}`);
+}
+const b2 = sponsor.incomeBalance; const st2 = tryBuy(sponsor, { packageId: 'safe-staking', amount: 50, source: 'income' });
+ok(st2 === null && near(b2 - sponsor.incomeBalance, 50), `re-invest of 50 SFP from income should cost exactly 50 (no deduction), cost ${r4(b2 - sponsor.incomeBalance)} ${st2 || ''}`);
+{ const ns = store.stakes().filter((x) => x.userCode === CODE && x.source === 'income' && !x.seed); ns.forEach((x) => { x.seed = TAG; }); }
+stamp(wli, Date.now());
+await store.flush();
+console.log('  withdrawal limits, 10% fee, balance check and no-deduction re-invest checked.');
+
 // ---- summary
 const tot = {}; ledger.filter((e) => e.userCode === CODE && (seedIds.has(e.ref) || isSeed(e))).forEach((e) => { tot[e.type] = r4((tot[e.type] || 0) + e.amount); });
-console.log(`\n[test] ${CODE} income from this test:`, JSON.stringify(Object.fromEntries(['ROI', 'DIRECT', 'LEVEL'].map((t) => [t, tot[t] || 0]))));
-console.log(fail ? `[test] RESULT: ${fail} CHECK(S) FAILED, ${pass} passed - the project does NOT match the PDF in the lines marked FAIL.` : `[test] RESULT: ALL ${pass} CHECKS PASSED - ROI, Direct Bonus and Level Income match the PDF.`);
-console.log(`[test] See it in the app: log in as ${CODE} (Overview / Team / Income history). Undo: node scripts/test-income-rules.js --code ${CODE} --clean`);
+console.log(`\n[test] ${CODE} income from this test:`, JSON.stringify(Object.fromEntries(['ROI', 'DIRECT', 'LEVEL', 'RANK', 'CTO', 'STAR'].map((t) => [t, tot[t] || 0]))));
+console.log(fail ? `[test] RESULT: ${fail} CHECK(S) FAILED, ${pass} passed - the project does NOT match the PDF in the lines marked FAIL.` : `[test] RESULT: ALL ${pass} CHECKS PASSED - the project matches the PDF.`);
+console.log(`[test] See it in the app: log in as ${CODE} (Overview / Team / Income history / Withdraw). Undo everything: node scripts/test-income-rules.js --code ${CODE} --clean`);
 await store.close();
 process.exit(fail ? 1 : (process.exitCode || 0));

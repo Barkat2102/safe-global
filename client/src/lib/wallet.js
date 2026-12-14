@@ -1,4 +1,4 @@
-import { BrowserProvider, Contract, formatUnits, parseUnits } from 'ethers';
+import { BrowserProvider, Contract, Interface, JsonRpcProvider, formatEther, formatUnits, parseUnits } from 'ethers';
 
 const ERC20_ABI = [
   'function balanceOf(address owner) view returns (uint256)',
@@ -197,6 +197,46 @@ export async function connectWallet(walletId) {
   return requestWallet(walletId);
 }
 
+
+// Public read-only RPC nodes, used when the wallet's own RPC cannot answer a token call (returns "0x").
+const FALLBACK_RPCS = {
+  97: [
+    'https://data-seed-prebsc-1-s1.bnbchain.org:8545',
+    'https://data-seed-prebsc-2-s1.bnbchain.org:8545',
+    'https://bsc-testnet-rpc.publicnode.com',
+  ],
+  56: [
+    'https://bsc-dataseed.binance.org',
+    'https://bsc-rpc.publicnode.com',
+  ],
+};
+
+/**
+ * SFP balance of `owner`. Tries the wallet's node first, then public nodes.
+ * Returns null (instead of throwing) if no node can answer, so the payment popup still opens
+ * and the wallet / chain does the final balance check.
+ */
+async function readTokenBalance(tokenAddress, owner, walletProvider, chainId) {
+  try {
+    return await new Contract(tokenAddress, ERC20_ABI, walletProvider).balanceOf(owner);
+  } catch { /* try public nodes */ }
+  const id = Number(chainId || 56);
+  for (const url of FALLBACK_RPCS[id] || []) {
+    try {
+      const rpc = new JsonRpcProvider(url, id, { staticNetwork: true });
+      return await new Contract(tokenAddress, ERC20_ABI, rpc).balanceOf(owner);
+    } catch { /* next node */ }
+  }
+  return null;
+}
+
+/** The server only credits transfers that come from the member's registered wallet - stop before money is sent from another one. */
+function assertSameWallet(address, expected) {
+  if (expected && address.toLowerCase() !== String(expected).toLowerCase()) {
+    throw new Error(`Wrong wallet connected. Switch your wallet to your registered address ${String(expected).slice(0, 6)}…${String(expected).slice(-4)} and try again.`);
+  }
+}
+
 export async function getSfpWalletInfo({ payment, amount }) {
   if (!payment?.enabled || !payment.tokenAddress || !payment.receiver) {
     throw new Error('Direct SFP package payment is not configured by the server.');
@@ -210,23 +250,22 @@ export async function getSfpWalletInfo({ payment, amount }) {
   const { address, signer, provider } = await requestWallet();
   await ensurePaymentNetwork(provider, payment.chainId);
 
-  const token = new Contract(payment.tokenAddress, ERC20_ABI, provider);
-  const balanceRaw = await token.balanceOf(address);
-  const balance = formatUnits(balanceRaw, decimals);
+  const balanceRaw = await readTokenBalance(payment.tokenAddress, address, provider, payment.chainId);
   const requiredRaw = parseUnits(String(amount), decimals);
 
   return {
     address,
     signer,
     provider,
-    balance,
-    balanceRaw: balanceRaw.toString(),
+    balance: balanceRaw === null ? 'unknown' : formatUnits(balanceRaw, decimals),
+    balanceRaw: balanceRaw === null ? null : balanceRaw.toString(),
     requiredRaw: requiredRaw.toString(),
-    sufficient: balanceRaw >= requiredRaw,
+    // If the balance could not be read, do not block: the wallet confirmation decides.
+    sufficient: balanceRaw === null ? true : balanceRaw >= requiredRaw,
   };
 }
 
-export async function sendSfpPackagePayment({ payment, amount }) {
+export async function sendSfpPackagePayment({ payment, amount, expectedAddress }) {
   if (!payment?.enabled || !payment.tokenAddress || !payment.receiver) {
     throw new Error('Direct SFP package payment is not configured by the server.');
   }
@@ -237,13 +276,14 @@ export async function sendSfpPackagePayment({ payment, amount }) {
   }
 
   const { address, signer, provider } = await requestWallet();
+  assertSameWallet(address, expectedAddress);
   await ensurePaymentNetwork(provider, payment.chainId);
 
   const token = new Contract(payment.tokenAddress, ERC20_ABI, signer);
   const raw = parseUnits(String(amount), decimals);
-  const balance = await token.balanceOf(address);
+  const balance = await readTokenBalance(payment.tokenAddress, address, provider, payment.chainId);
 
-  if (balance < raw) {
+  if (balance !== null && balance < raw) {
     throw new Error(
       `Insufficient ${payment.symbol || 'SFP'} balance. Wallet balance: ${formatUnits(balance, decimals)}; required: ${amount}.`,
     );
@@ -266,6 +306,10 @@ export async function sendSfpPackagePayment({ payment, amount }) {
 // ---------------------------------------------------------------------------------------------
 const VAULT_ABI = ['function claim(bytes32 id, uint256 amount, uint256 deadline, bytes sig)'];
 
+/** Deposit = plain BEP-20 transfer of SFP from the member's own wallet to the platform address (verified on-chain by the server). */
+export const sendSfpDeposit = ({ payment, amount, expectedAddress }) =>
+  sendSfpPackagePayment({ payment: { ...payment, enabled: true }, amount, expectedAddress });
+
 /** Step 1: open the wallet (connect popup) and make sure it is on the right chain. Returns the wallet address in use. */
 export async function connectForWithdraw(chainId) {
   const { address, provider } = await requestWallet();
@@ -280,10 +324,89 @@ export async function claimFromVault({ voucher }) {
   if (address.toLowerCase() !== String(voucher.to).toLowerCase()) {
     throw new Error(`Switch your wallet to ${voucher.to.slice(0, 6)}…${voucher.to.slice(-4)} - this withdrawal was issued for that address.`);
   }
+  // DEMO withdrawal: the wallet popup is real, but only a 0-value transaction carrying the withdrawal id is sent.
+  // It goes to voucher.target (not the member's own address: MetaMask blocks data to internal accounts).
+  // No SFP is transferred - the member only pays testnet gas.
+  if (voucher.demo) {
+    const tx = await signer.sendTransaction({ to: voucher.target, value: 0, data: voucher.data });
+    return { txHash: tx.hash, tx };
+  }
   const vault = new Contract(voucher.vault, VAULT_ABI, signer);
   const tx = await vault.claim(voucher.id, voucher.amount, voucher.deadline, voucher.signature);
   return { txHash: tx.hash, tx };
 }
 
-export const isUserRejected = (e) => e?.code === 4001 || e?.code === 'ACTION_REJECTED' || /user (rejected|denied)/i.test(String(e?.message || e?.info?.error?.message || ''));
+export { isUserRejected } from './errors.js';
+
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Server-side verification can lag behind the wallet's own RPC node for a few seconds.
+ * Retries only while the server says "not mined yet" / "waiting for confirmations"; every other error is thrown at once.
+ */
+export async function verifyWithRetry(fn, { tries = 40, delay = 3000, onWait } = {}) {
+  let last;
+  for (let i = 0; i < tries; i++) {
+    try { return await fn(); } catch (e) {
+      last = e;
+      const waiting = (e?.status === 404 || e?.status === 409) && /confirmation|not mined|not found yet|not yet/i.test(String(e?.message || ''));
+      if (!waiting) throw e;
+      onWait?.(e.message, i);
+      await sleep_(delay);
+    }
+  }
+  throw last;
+}
+const sleep_ = sleepMs;
 export const explorerTx = (explorer, hash) => (explorer && hash ? `${explorer}/tx/${hash}` : null);
+
+// ---------------------------------------------------------------------------------------------
+// Gas preview: BNB balance + estimated network fee, shown BEFORE the member opens the wallet.
+// Read-only (public RPC), so no wallet popup. Returns null if no node could answer - callers must not block then.
+// ---------------------------------------------------------------------------------------------
+const TRANSFER_IFACE = new Interface(ERC20_ABI);
+const TYPICAL_GAS = { transfer: 70000n, claim: 130000n };
+const FALLBACK_GAS_PRICE = 3000000000n; // 3 gwei
+
+async function withRpc(chainId, fn) {
+  const id = Number(chainId || 56);
+  for (const url of FALLBACK_RPCS[id] || []) {
+    try { return await fn(new JsonRpcProvider(url, id, { staticNetwork: true })); } catch { /* next node */ }
+  }
+  return null;
+}
+
+export async function getGasPreview({ chainId, from, to, data, kind = 'transfer' }) {
+  if (!from) return null;
+  const out = await withRpc(chainId, async (rpc) => {
+    const [bal, fee] = await Promise.all([rpc.getBalance(from), rpc.getFeeData()]);
+    let gas = null;
+    if (to && data) { try { gas = await rpc.estimateGas({ from, to, data }); } catch { gas = null; } }
+    return { bal, price: fee.gasPrice ?? FALLBACK_GAS_PRICE, gas };
+  });
+  if (!out) return null;
+  const base = out.gas ?? TYPICAL_GAS[kind] ?? TYPICAL_GAS.transfer;
+  const feeWei = ((base * 12n) / 10n) * out.price; // +20% safety buffer
+  return {
+    balance: formatEther(out.bal),
+    fee: formatEther(feeWei),
+    enough: out.bal >= feeWei,
+    estimated: out.gas !== null,
+    symbol: Number(chainId) === 97 ? 'tBNB' : 'BNB',
+  };
+}
+
+/** Gas preview for an SFP transfer (package payment or deposit) from `from` to the platform receiver. */
+export async function previewTransferGas({ payment, amount, from }) {
+  let to; let data;
+  try {
+    if (Number(amount) > 0 && payment?.tokenAddress && payment?.receiver) {
+      to = payment.tokenAddress;
+      data = TRANSFER_IFACE.encodeFunctionData('transfer', [payment.receiver, parseUnits(String(amount), Number(payment.decimals))]);
+    }
+  } catch { /* odd amount: use the typical gas figure */ }
+  return getGasPreview({ chainId: payment?.chainId, from, to, data, kind: 'transfer' });
+}
+
+/** Gas preview for the withdrawal claim transaction (the voucher does not exist yet, so a typical figure is used). */
+export const previewClaimGas = ({ chainId, from }) => getGasPreview({ chainId, from, kind: 'claim' });

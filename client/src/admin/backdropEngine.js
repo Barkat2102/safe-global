@@ -8,7 +8,7 @@ const REACH = 190;        // cursor influence radius (px)
 const TRAIL_MS = 520;
 const PULSE_MS = 760;
 // ONE knob for the whole effect: 1 = full strength, 0.3 = very subtle, 0 = invisible.
-const OPACITY = 10;
+const OPACITY = 15;
 
 export function startBackdrop(canvas, { still = false, fine = true } = {}) {
   const ctx = canvas.getContext('2d');

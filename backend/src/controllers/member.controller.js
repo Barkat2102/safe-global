@@ -138,7 +138,15 @@ export const wallet = asyncHandler(async (req, res) => {
     withdrawals: store.withdrawals().filter((w) => w.userCode === code).sort((a, b) => b.ts - a.ts),
   });
 });
+// Hashes being processed right now: stops a double click / two tabs from crediting the same transfer twice.
+const depositsInFlight = new Set();
 export const deposit = asyncHandler(async (req, res) => {
+  const key = String(req.body?.txHash || '').trim().toLowerCase();
+  if (depositsInFlight.has(key)) throw new HttpError(409, 'This deposit is already being verified. Please wait a moment.');
+  depositsInFlight.add(key);
+  try { return await depositInner(req, res); } finally { depositsInFlight.delete(key); }
+});
+const depositInner = (async (req, res) => {
   const t = store.settings().terms; if (!t.depositsOpen) throw new HttpError(403, 'Deposits are temporarily closed.');
   const txHash = String(req.body?.txHash || '').trim();
   if (!isTxHash(txHash)) throw new HttpError(400, 'Enter a valid transaction hash (0x + 64 hex characters).');

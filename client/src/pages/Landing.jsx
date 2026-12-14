@@ -847,14 +847,15 @@ export default function Landing() {
             </div>
           </div>
 
-          <div className="lp-qual-banner sec-reveal">
+          {/* <div className="lp-qual-banner sec-reveal">
             <Award size={18} className="gold-txt" />
             <p>
               <b className="gold-txt">Monthly Qualification Rule:</b> Leaders must generate at least{' '}
               <b>10% new business volume</b> in their weaker leg every month to maintain daily Rank
               Rewards and monthly Star Club Company Turnover (CTO) shares.
             </p>
-          </div>
+          </div> */}
+       
 
           <div className="lp-panel lp-table-panel sec-reveal">
             <div className="lp-table-wrap">
